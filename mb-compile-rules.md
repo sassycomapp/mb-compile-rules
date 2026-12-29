@@ -1,174 +1,68 @@
 ---
 title: "mb-compile-rules"
 doc-id: "mb-10e5a376"
-updated: "2026-10-15"
+updated: "2026-12-29"
 type: system
 aliases: ["mb-10e5a376"]
 ---
-
 # mb-compile-rules
 
-Turns a Markdown rule into a real, tested Cupcake policy. Nothing stays
-in place without an explicit developer decision to keep it — a failed or
-rejected placement is removed immediately, not left for cleanup later.
+Turns a rule written in Markdown into a tested Cupcake rule (`.rego`) for Claude Code. Cupcake then refuses the forbidden action before it happens.
 
----
+## Section 0: Hard rules
 
-## Section 0 — Hard rules. Do not deviate.
+1. **Never invent a test result.** A rule is proved only by the real Cupcake, in the developer's run of `cupcake-switch.sh install`. OPA alone gives a preview, not a proof.
+2. **An agent never runs `cupcake` or `cupcake-switch.sh`,** and never builds a way round that.
+3. **The source is the rule.** The compiled file does what the source says, no more and no less. When a test shows that the source is wrong, correct the source first, and tell the developer.
+4. **Names.** The source is `cup-(name).md`. The compiled file is `cup-(name).rego`, its package `cupcake.global.policies.(name)` with underscores, and its id `MYBIZZ-(NAME)` in capitals. Cupcake loads a wrong package without a fault and never fires it.
+5. **A rule whose source has the section "Needed before it is compiled" waits** until everything named there is in place.
+6. **No `time.*`, no `opa.runtime()`, and only functions that OPA builds into WASM.** Any other fails silently in Cupcake.
 
-1. **Never leave a placed file that failed its test or was rejected.**
-   If either real test case produces the wrong result, or the developer
-   declines to keep the rule, remove the file from disk immediately —
-   see Section 2, Step 8.
-2. **Never invent a test result.** Both test cases are run for real,
-   against the real `cupcake eval` command, from inside a real project
-   directory. A described or assumed result is not a substitute.
-3. **Follow the naming convention exactly.** The source file keeps its
-   own name, `(rule-name).md`. The compiled file is
-   `cup-(rule-name).rego`; a rule-name that already starts with `cup-`
-   is not prefixed a second time.
-4. **The Rego package name must match the real deployment location.**
-   Confirmed live, 2026-08-28: a rule placed in the global folder
-   (`~/.config/cupcake/policies/opencode/`) must use a package name
-   starting `cupcake.global.policies.`, matching the real global
-   builtins' own naming. A rule placed in a project-local folder
-   (`./.cupcake/policies/opencode/`) must use `cupcake.policies.`,
-   with no `global` in it, matching the real project builtins' own
-   naming. A file with the wrong prefix for its location will be
-   scanned and loaded by Cupcake without error, and will never actually
-   fire — this was found and confirmed directly, not assumed: the same
-   file, same content, produced zero denials in the project-local
-   folder and a correct, real denial once moved to the global folder
-   with no other change.
-5. **Deployment target is decided before drafting, not after.** The
-   target determines the required package name (Hard Rule 4), so it
-   cannot be chosen as an afterthought once a draft already exists.
+## Invoked as
 
----
+`/mb-compile-rules (rule-name)`, or `/mb-compile-rules all` for every rule that does not wait.
 
-## User-invocable
+## The parts
 
-Invoked as `/mb-compile-rules (rule-name)`, where `rule-name` is the
-name, without `.md`, of a real Markdown file already present in
-`C:\dev\project-library-global\rules-cupcake-global\`. The developer
-supplies the rule name; this skill does not invent or guess which rule
-to compile.
+| Part | Place |
+|---|---|
+| Sources | `C:\dev\project-library-global\rules-cupcake-global\cup-(name).md` |
+| Compiled rules and `tests.json` | `C:\dev\project-library-global\rules-cupcake-global\compiled\` |
+| In force | `~/.config/cupcake/policies/claude/`, written only by `cupcake-switch.sh` |
+| The gate | `C:\mybizz\scripts\cupcake-gate.py`. Claude Code runs it before every tool call. It adds the facts of the call and refuses when Cupcake gives no clear answer |
+| The test program | `C:\mybizz\scripts\cupcake-test.py` |
 
----
+## What a rule can ask
 
-## Section 1 — Prerequisites
+Cupcake receives the call of Claude Code (`input.tool_name`, `input.tool_input`) with the facts of the gate in `input.mybizz`:
 
-1. Confirm the source file exists:
-   `C:\dev\project-library-global\rules-cupcake-global\(rule-name).md`.
-   If it does not exist, STOP and report — do not draft a rule from
-   scratch on the skill's own initiative.
-2. Confirm Cupcake is installed and `cupcake eval` is a real, runnable
-   command in this environment. If not, STOP and report.
-3. Confirm the command is actually reachable from inside a real tool
-   call, not just from an interactive terminal — a PATH difference
-   between the two contexts is a real, confirmed failure mode in this
-   environment. If `cupcake` cannot be executed directly (for example,
-   blocked by Cupcake's own `cupcake_exec_protection` builtin), do not
-   attempt a workaround or ask for that protection to be weakened. STOP
-   and ask the developer to run the real `cupcake eval` commands
-   themselves, in their own terminal, and report the real output back.
+| Fact | Holds |
+|---|---|
+| `actor` | `developer`, `controller`, `orchestrator`, `librarian`, `qc` or `subagent` |
+| `agent_type` | The agent's name as Claude Code gives it |
+| `project` | The project folder the session was opened in, such as `dev-mb-1-fda`, or empty |
+| `writes` | Each place that would be written: `path` (links followed), `named` (as written), `how`, `sure`, `known`. All paths in lower case |
+| `reads` | Each place that would be opened |
+| `commands` | Each program started: `prog`, `sub`, `args`, `line`, `env`, `exe` |
+| `hosts`, `sql`, `edits` | Addresses contacted; text sent to a database; old and new text of an edit, in whole lines |
 
----
+`cup-shared-facts.rego` holds the questions that rules share, such as `s.written`, `s.touches(folder)`, `s.runs(program)` and `s.agent`. A rule uses these and never reads the text of a command itself, unless no fact covers the matter.
 
-## Section 2 — Cycle, per rule
+## Steps
 
-### Step 1 — Read the source
+1. **Read the source** in full, and one compiled rule as a model of the form.
+2. **Write the rule** as one whole file in `compiled\`: the metadata block with `required_events: ["PreToolUse"]`, the package, `id`, `message` copied word for word from the source, and one `deny` for each item under "What to block".
+3. **Write the tests** in `tests.json`: the two proofs of the source, one refused test for each further item, and one allowed test for each permission that lies close to the rule. Add the ways round it: `git -C`, `bash -c`, a Python script, a link, a Windows path.
+4. **Preview.** `opa check --strict` on the folder. Then hand each test to `cupcake-gate.py --facts` and judge the result with `opa eval`. Every test gives the expected answer. Judge real past tool calls as well, where a rule is broad: a refusal of legitimate work is a fault of the rule.
+5. **Hand over.** Give the developer one command: `bash /mnt/c/mybizz/scripts/cupcake-switch.sh install`. It puts the rules in place, has Cupcake judge every test, and connects Claude Code only when all pass. When one fails, it puts everything back.
+6. **Read the result.** On a fault, correct from step 2. When all pass, bring `cupcake-config` level.
 
-Read `(rule-name).md` in full. This is the real, authored intent —
-work from the actual text, not a summary of it.
+The developer's run of the command is the decision to keep the rules. To remove a rule, remove its compiled file and its tests, and run the command again.
 
-### Step 2 — Determine the real deployment target
+## Result
 
-Ask the developer, if not already stated: global
-(`~/.config/cupcake/policies/opencode/`) or project-local
-(`./.cupcake/policies/opencode/`, inside the current project). This
-decision is required before Step 3, per Section 0, Hard Rule 5.
+- **DONE:** the run through Cupcake passed whole, and the rules are in force.
+- **WAITING:** the source names something that is not in place; say what.
+- **FAILED:** a test went wrong; show the line of the result.
 
-### Step 3 — Draft the `.rego` file, with the correct package name for the target
-
-Convert the Markdown rule into a working Rego policy. The `package`
-declaration must use `cupcake.global.policies.(name)` for a global
-target, or `cupcake.policies.(name)` for a project-local target — per
-Section 0, Hard Rule 4. Name the file `cup-(rule-name).rego`, per Hard Rule 3.
-
-### Step 4 — Write two real test cases, using Cupcake's real, confirmed input schema
-
-One action that the rule should block. One action that the rule should
-allow. Both must be real, concrete, specific actions.
-
-**Confirmed real schema, 2026-08-28 — do not use the field names from
-Cupcake's own internal, post-normalization policy language
-(`tool_name`, `tool_input`) as the raw test input; those are what a
-policy sees internally, not what `cupcake eval` accepts on the command
-line:**
-
-```json
-{
-  "hook_event_name": "PreToolUse",
-  "session_id": "test",
-  "cwd": "(the real, current working directory)",
-  "tool": "(lowercase tool name, e.g. task, read, bash)",
-  "args": { "...": "tool-specific arguments" }
-}
-```
-
-### Step 5 — Place the file at its real target location
-
-This is not a preview or a draft placement — it is the file's real
-location, and it is genuinely live the moment it's placed, since
-Cupcake scans its policy folders directly. Tell the developer plainly
-that the file now exists at its real, target path, pending the test
-results in Step 6 and their own decision in Step 7.
-
-### Step 6 — Run `cupcake eval` for real, from inside a real project directory
-
-Run the real command against both test cases from Step 4. Capture the
-real, actual output of each. Per Section 1, Prerequisite 3: if this
-skill cannot execute the command directly in this environment, present
-the exact commands to the developer and wait for their real output
-rather than proceeding on an assumption.
-
-- If the block-case genuinely produces a `deny` decision, and the
-  allow-case genuinely produces an `allow` decision: proceed to Step 7.
-- If either result is wrong: do not leave the file in place. Remove it
-  (Step 8), return to Step 3, correct the draft, and repeat.
-
-### Step 7 — Present for a real keep/remove decision
-
-Show the developer all of it together: the original Markdown, the real,
-deployed `.rego` content, its real path, and the real test results from
-Step 6. Ask explicitly: keep this file at its current, real location, or
-remove it.
-
-### Step 8 — Apply the decision
-
-On **keep**: nothing further to do — the file is already at its real,
-correct, tested location from Step 5.
-On **remove**, or on a failed test from Step 6: delete the file from
-disk immediately. Do not leave a failed or rejected rule sitting in a
-real, scanned policy folder.
-
----
-
-## Section 3 — Completion status protocol
-
-- **DONE** — the rule is tested, approved, and remains at its real,
-  correct location.
-- **BLOCKED** — the source file doesn't exist, `cupcake eval` isn't
-  available, or it cannot be run directly by this skill and the
-  developer has not yet supplied real output; state exactly which.
-- **TEST_FAILED** — the deployed `.rego` did not produce the correct
-  result on one or both test cases; the file has been removed per
-  Section 2, Step 8; report the real output and stop for developer
-  input before redrafting.
-- **REJECTED** — the developer declined to keep the rule after a
-  passing test; the file has been removed per Section 2, Step 8.
-
-Never mark a rule DONE without Step 6's two real test results both
-having passed, from the file's actual, real, final location, and
-without Step 7's explicit keep decision having actually been given.
+OpenCode has its own rules in `~/.config/cupcake/policies/opencode/`. This skill does not touch them.
