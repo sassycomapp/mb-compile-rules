@@ -2,6 +2,8 @@
 title: "mb-compile-rules"
 doc-id: "mb-10e5a376"
 updated: "2026-10-15"
+type: system
+aliases: ["mb-10e5a376"]
 ---
 
 # mb-compile-rules
